@@ -25,6 +25,7 @@ void ConfigMenu::optionsMenu() {
 
         std::vector<Option> localOptions = {
             {"Display & UI",  [this]() { displayUIMenu(); }},
+            {"Cyber Themes",  cyberThemeMenu                },
 #ifdef HAS_RGB_LED
             {"LED Config",    [this]() { ledMenu(); }      },
 #endif

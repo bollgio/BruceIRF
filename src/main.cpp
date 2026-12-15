@@ -263,16 +263,26 @@ void begin_tft() {
  **  Draw boot screen
  *********************************************************************/
 void boot_screen() {
-    tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
-    tft.setTextSize(FM);
+    tft.fillScreen(bruceConfig.bgColor);
     tft.drawPixel(0, 0, bruceConfig.bgColor);
-    tft.drawCentreString("Bruce", tftWidth / 2, 10, 1);
+
+    int cy = tftHeight / 2;
+    // Top & bottom subtle accent lines
+    tft.drawFastHLine(16, cy - 32, tftWidth - 32, bruceConfig.priColor);
+    tft.drawFastHLine(16, cy + 28, tftWidth - 32, bruceConfig.secColor);
+
+    // Main title + version pill
+    tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
+    tft.setTextSize(FG);
+    tft.drawCentreString("xeNIT", tftWidth / 2, cy - 22, 1);
+
+    String ver = "v" + String(BRUCE_VERSION) + "  IR + SUB-GHZ";
+    tft.setTextColor(bruceConfig.secColor, bruceConfig.bgColor);
     tft.setTextSize(FP);
-    tft.drawCentreString(BRUCE_VERSION, tftWidth / 2, 25, 1);
-    tft.setTextSize(FM);
-    tft.drawCentreString(
-        "PREDATORY FIRMWARE", tftWidth / 2, tftHeight + 2, 1
-    ); // will draw outside the screen on non touch devices
+    tft.drawCentreString(ver, tftWidth / 2, cy + 6, 1);
+
+    tft.setTextColor(TFT_DARKGREY, bruceConfig.bgColor);
+    tft.drawCentreString("by bollgio", tftWidth / 2, cy + 18, 1);
 }
 
 /*********************************************************************

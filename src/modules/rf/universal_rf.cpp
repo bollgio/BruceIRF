@@ -2,6 +2,7 @@
 #include "core/display.h"
 #include "core/mykeyboard.h"
 #include "core/sd_functions.h"
+#include "core/settings.h"
 #include "modules/rf/rf_send.h"
 #include "modules/rf/rf_utils.h"
 #include "modules/rf/rf_bruteforce.h"
@@ -102,6 +103,8 @@ static String find_db_root(FS &fs, const String &name) {
     return (found != "") ? found : direct;
 }
 
+static int g_rf_repeat = 1;
+
 // Send a .sub file. Returns true when the file carried a sendable signal.
 // Reuses Bruce's standard read/transmit pipeline.
 static bool send_sub_file(FS &fs, const String &path, int &status) {
@@ -121,7 +124,13 @@ static bool send_sub_file(FS &fs, const String &path, int &status) {
     RfCodes data;
     if (!readSubFile(&fs, path, data)) return false;
     if (data.frequency == 0 || data.protocol.length() == 0) return false;
-    return txSubFile(data, true);
+    bool ok = false;
+    for (int r = 0; r < g_rf_repeat; r++) {
+        ok = txSubFile(data, true);
+        if (r < g_rf_repeat - 1) delay(120);
+        if (check(EscPress)) break;
+    }
+    return ok;
 }
 
 // ---- Grid metrics / rendering (mirrors UniversalIR) ----------------------
@@ -173,26 +182,33 @@ static void render_page(
         int x = m.gridX + m.pad + col * (m.cellW + m.pad);
         int y = m.gridY + m.pad + row * (m.cellH + m.pad);
         bool selc = (bi == sel);
-        uint16_t fg = selc ? bruceConfig.bgColor : bruceConfig.priColor;
+        bool isFav = labels[bi].startsWith("★");
+        uint16_t fg = selc ? bruceConfig.bgColor : (isFav ? bruceConfig.secColor : bruceConfig.priColor);
         uint16_t bg = selc ? bruceConfig.priColor : bruceConfig.bgColor;
-        uint16_t border = selc ? TFT_WHITE : bruceConfig.secColor;
-        tft.fillRoundRect(x, y, m.cellW, m.cellH, 3, bg);
-        tft.drawRoundRect(x, y, m.cellW, m.cellH, 3, border);
+        uint16_t border = selc ? TFT_WHITE : (isFav ? bruceConfig.priColor : bruceConfig.secColor);
+        tft.fillRoundRect(x, y, m.cellW, m.cellH, 4, bg);
+        tft.drawRoundRect(x, y, m.cellW, m.cellH, 4, border);
+        if (selc) {
+            tft.fillRect(x + 2, y + 3, 3, m.cellH - 6, bruceConfig.secColor);
+        } else if (isFav) {
+            tft.fillRect(x + 2, y + 4, 2, m.cellH - 8, bruceConfig.priColor);
+        }
         String label = labels[bi];
         tft.setTextColor(fg, bg);
         tft.setTextDatum(MC_DATUM);
         tft.setTextFont(FP);
         tft.setTextSize(1);
-        while (label.length() > 0 && tft.textWidth(label) > m.cellW - 8) label.remove(label.length() - 1);
+        while (label.length() > 0 && tft.textWidth(label) > m.cellW - 10) label.remove(label.length() - 1);
         if (label.length() != labels[bi].length()) label += "~";
         tft.drawString(label, x + m.cellW / 2, y + m.cellH / 2);
     }
 
+    tft.drawFastHLine(8, tftHeight - 21, tftWidth - 16, TFT_DARKGREY);
     tft.setTextColor(bruceConfig.secColor, bruceConfig.bgColor);
     tft.setTextFont(FP);
     tft.setTextSize(1);
     tft.setTextDatum(MC_DATUM);
-    tft.drawString("OK=sel Hold=star ESC=back", tftWidth / 2, tftHeight - 13);
+    tft.drawString("OK=send  Hold=fav  ESC=back", tftWidth / 2, tftHeight - 13);
 
     tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
     tft.setTextFont(FP);
@@ -368,7 +384,10 @@ static void grid_navigate(
                 openTs = millis();
             } else {
                 if (on_select(sel)) break;
-                drawMainBorderWithTitle(title);
+                returnToMenu = false;
+                m = compute_grid_metrics();
+                page = sel / m.perPage;
+                drawMainBorderWithTitle(title, true);
                 render_page(m, labels, total, page, sel);
                 openTs = millis();
             }
@@ -585,44 +604,60 @@ static void browse_devices(FS &fs, String cat_path, String title) {
         std::sort(direct.begin(), direct.end());
     }
 
-    bool exit_flow = false;
-    while (!exit_flow) {
-        options.clear();
+    // Custom folders with only direct .sub files open immediately
+    if (subdirs.empty()) {
+        if (!direct.empty()) {
+            sub_grid(fs, direct, title);
+        } else {
+            displayError("No .sub files found");
+            delay(1200);
+        }
+        return;
+    }
+
+    int lastIdx = 0;
+    while (true) {
+        std::vector<Option> localOpts;
+        int chosen = -1;
+        int brandsBtn = -1, directBtn = -1;
         if (!subdirs.empty()) {
-            // Mirrors the UniversalIR "Brands" flow: one entry that opens a
-            // grid of the brand subfolders, each of which leads to its signals.
-            options.push_back({"Brands (" + String(subdirs.size()) + ")", [&fs, subdirs, title]() {
-                std::vector<String> paths;
-                std::vector<String> labels;
-                for (auto &d : subdirs) {
-                    paths.push_back(d);
-                    labels.push_back(pretty_name(d.substring(d.lastIndexOf("/") + 1)));
-                }
-                labels.push_back("Back");
-                grid_navigate(labels, title, [&fs, &paths](int sel) {
-                    if (sel >= (int)paths.size()) return true;
-                    std::vector<String> files;
-                    collect_sub_files(fs, paths[sel], files);
-                    if (files.empty()) {
-                        displayError("No .sub files found");
-                        delay(1200);
-                        return false;
-                    }
-                    sub_grid(fs, files, pretty_name(paths[sel].substring(paths[sel].lastIndexOf("/") + 1)));
-                    return false;
-                });
-            }});
+            brandsBtn = localOpts.size();
+            localOpts.push_back({"Brands (" + String(subdirs.size()) + ")", [&chosen, brandsBtn]() { chosen = brandsBtn; }});
         }
         if (!direct.empty()) {
-            options.push_back({"Direct signals (" + String(direct.size()) + ")", [&fs, direct, title]() {
-                sub_grid(fs, direct, title);
-            }});
+            directBtn = localOpts.size();
+            localOpts.push_back({"Direct signals (" + String(direct.size()) + ")", [&chosen, directBtn]() { chosen = directBtn; }});
         }
-        options.push_back({"Back", [&]() { exit_flow = true; }});
-        int r = loopOptions(options, MENU_TYPE_SUBMENU, title.c_str());
-        if (r < 0) break;
+        int backBtn = localOpts.size();
+        localOpts.push_back({"Back", [&chosen, backBtn]() { chosen = backBtn; }});
+
+        lastIdx = loopOptions(localOpts, MENU_TYPE_SUBMENU, title.c_str(), lastIdx);
+        if (lastIdx < 0 || chosen < 0 || chosen == backBtn) break;
+
+        if (chosen == brandsBtn) {
+            std::vector<String> paths;
+            std::vector<String> labels;
+            for (auto &d : subdirs) {
+                paths.push_back(d);
+                labels.push_back(pretty_name(d.substring(d.lastIndexOf("/") + 1)));
+            }
+            labels.push_back("Back");
+            grid_navigate(labels, title, [&fs, &paths](int sel) {
+                if (sel >= (int)paths.size()) return true;
+                std::vector<String> files;
+                collect_sub_files(fs, paths[sel], files);
+                if (files.empty()) {
+                    displayError("No .sub files found");
+                    delay(1200);
+                    return false;
+                }
+                sub_grid(fs, files, pretty_name(paths[sel].substring(paths[sel].lastIndexOf("/") + 1)));
+                return false;
+            });
+        } else if (chosen == directBtn) {
+            sub_grid(fs, direct, title);
+        }
     }
-    options.clear();
 }
 
 // Sweep the configured CC1101 band, aggregate the best RSSI per known
@@ -717,6 +752,25 @@ static void show_categories() {
 
     FS &fs = *fsPtr;
 
+    // Title splash — sleek & skippable
+    tft.fillRect(0, 0, tftWidth, tftHeight, bruceConfig.bgColor);
+    tft.drawRoundRect(14, tftHeight / 2 - 36, tftWidth - 28, 72, 6, bruceConfig.priColor);
+    tft.fillRect(16, tftHeight / 2 - 32, 4, 64, bruceConfig.secColor);
+    tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
+    tft.setTextFont(FM);
+    tft.setTextSize(2);
+    tft.setTextDatum(MC_DATUM);
+    tft.drawString("Universal RF", tftWidth / 2, tftHeight / 2 - 12);
+    tft.setTextColor(bruceConfig.secColor, bruceConfig.bgColor);
+    tft.setTextFont(FP);
+    tft.setTextSize(1);
+    tft.drawString("xeNIT firmware  by bollgio", tftWidth / 2, tftHeight / 2 + 16);
+    uint32_t splash_t0 = millis();
+    while (millis() - splash_t0 < 650) {
+        if (check(AnyKeyPress)) break;
+        vTaskDelay(pdMS_TO_TICKS(15));
+    }
+
     g_rf_root = find_db_root(fs, "UniversalRF");
     String dbRoot = g_rf_root;
     String assetsRoot = g_rf_root + "/assets";
@@ -749,37 +803,154 @@ static void show_categories() {
         }
     }
 
-    returnToMenu = false;
-    while (!returnToMenu) {
-        options.clear();
-        if (hasDB) {
-            // Quick access lists (persisted on the same FS as the DB).
+    auto open_general_rf = [&]() {
+        int lastIdx = 0;
+        while (true) {
+            std::vector<Option> localOpts;
+            int chosen = -1;
+            int favIdx = -1, recIdx = -1;
             String favFile = g_rf_root + "/favorites.txt";
             String recFile = g_rf_root + "/recent.txt";
-            std::vector<HistEntry> favs = hist_load(fs, favFile);
-            std::vector<HistEntry> recs = hist_load(fs, recFile);
-            options.push_back({"★ Favorites (" + String(favs.size()) + ")", [&fs, favFile]() {
-                rf_history_grid(fs, favFile, "Favorites", true);
-            }});
-            options.push_back({"Recent (" + String(recs.size()) + ")", [&fs, recFile]() {
-                rf_history_grid(fs, recFile, "Recent", false);
-            }});
-            for (auto &cat : cats) {
-                String name = cat.substring(cat.lastIndexOf("/") + 1);
-                if (name.equalsIgnoreCase("Generic")) continue;
-                options.push_back({pretty_name(name).c_str(), [&fs, cat, name]() {
-                    browse_devices(fs, cat, pretty_name(name));
-                }            });
+            if (hasDB) {
+                std::vector<HistEntry> favs = hist_load(fs, favFile);
+                std::vector<HistEntry> recs = hist_load(fs, recFile);
+                favIdx = localOpts.size();
+                localOpts.push_back({"★ Favorites (" + String(favs.size()) + ")", [&chosen, favIdx]() { chosen = favIdx; }});
+                recIdx = localOpts.size();
+                localOpts.push_back({"Recent (" + String(recs.size()) + ")", [&chosen, recIdx]() { chosen = recIdx; }});
+            }
+            int genIdx = localOpts.size();
+            localOpts.push_back({"Generic", [&chosen, genIdx]() { chosen = genIdx; }});
+            int repIdx = localOpts.size();
+            localOpts.push_back({"Repeat: " + String(g_rf_repeat) + "x", [&chosen, repIdx]() { chosen = repIdx; }});
+            int backIdx = localOpts.size();
+            localOpts.push_back({"Back", [&chosen, backIdx]() { chosen = backIdx; }});
+
+            lastIdx = loopOptions(localOpts, MENU_TYPE_SUBMENU, "General RF", lastIdx);
+            if (lastIdx < 0 || chosen < 0 || chosen == backIdx) break;
+
+            if (chosen == favIdx) rf_history_grid(fs, favFile, "Favorites", true);
+            else if (chosen == recIdx) rf_history_grid(fs, recFile, "Recent", false);
+            else if (chosen == genIdx) generic_menu();
+            else if (chosen == repIdx) {
+                if (g_rf_repeat == 1) g_rf_repeat = 3;
+                else if (g_rf_repeat == 3) g_rf_repeat = 5;
+                else if (g_rf_repeat == 5) g_rf_repeat = 10;
+                else g_rf_repeat = 1;
             }
         }
-        // Always available — works with zero files on disk
-        options.push_back({"Generic", [&]() { generic_menu(); }});
-        options.push_back({"Bruteforce", [&]() { rf_bruteforce(); }});
-        options.push_back({"Freq Scanner", [&]() { rf_freq_scanner(); }});
-        options.push_back({"Main Menu", [&]() { returnToMenu = true; }});
-        loopOptions(options);
+        returnToMenu = false;
+    };
+
+    auto open_brands_rf = [&]() {
+        int lastIdx = 0;
+        while (true) {
+            std::vector<Option> localOpts;
+            int chosen = -1;
+            std::vector<String> catPaths;
+            std::vector<String> catNames;
+            std::vector<String> root_sub;
+            int directIdx = -1;
+
+            if (hasDB) {
+                for (auto &cat : cats) {
+                    String name = cat.substring(cat.lastIndexOf("/") + 1);
+                    if (name.equalsIgnoreCase("Generic")) continue;
+                    int myIdx = localOpts.size();
+                    catPaths.push_back(cat);
+                    catNames.push_back(pretty_name(name));
+                    localOpts.push_back({pretty_name(name).c_str(), [&chosen, myIdx]() { chosen = myIdx; }});
+                }
+
+                File rdir = fs.open(g_rf_root);
+                if (rdir && rdir.isDirectory()) {
+                    while (true) {
+                        bool isDir;
+                        String fp = rdir.getNextFileName(&isDir);
+                        if (fp == "") break;
+                        if (!isDir && (fp.endsWith(".sub") || fp.endsWith(".SUB"))) root_sub.push_back(fp);
+                    }
+                    rdir.close();
+                }
+                if (!root_sub.empty()) {
+                    directIdx = localOpts.size();
+                    localOpts.push_back({"Direct Files (" + String(root_sub.size()) + ")", [&chosen, directIdx]() { chosen = directIdx; }});
+                }
+            }
+            int bruteIdx = localOpts.size();
+            localOpts.push_back({"Bruteforce", [&chosen, bruteIdx]() { chosen = bruteIdx; }});
+            int scanIdx = localOpts.size();
+            localOpts.push_back({"Freq Scanner", [&chosen, scanIdx]() { chosen = scanIdx; }});
+            int backIdx = localOpts.size();
+            localOpts.push_back({"Back", [&chosen, backIdx]() { chosen = backIdx; }});
+
+            lastIdx = loopOptions(localOpts, MENU_TYPE_SUBMENU, "Brands & DB", lastIdx);
+            if (lastIdx < 0 || chosen < 0 || chosen == backIdx) break;
+
+            if (chosen == bruteIdx) rf_bruteforce();
+            else if (chosen == scanIdx) rf_freq_scanner();
+            else if (chosen == directIdx) sub_grid(fs, root_sub, "Direct Files");
+            else if (chosen < (int)catPaths.size()) {
+                browse_devices(fs, catPaths[chosen], catNames[chosen]);
+            }
+        }
+        returnToMenu = false;
+    };
+
+    auto open_settings_rf = [&]() {
+        int lastIdx = 0;
+        while (true) {
+            std::vector<Option> localOpts;
+            int chosen = -1;
+            localOpts.push_back({"RF TX Pin",     [&chosen]() { chosen = 0; }});
+            localOpts.push_back({"RF RX Pin",     [&chosen]() { chosen = 1; }});
+            localOpts.push_back({"RF Module",     [&chosen]() { chosen = 2; }});
+            localOpts.push_back({"RF Frequency",  [&chosen]() { chosen = 3; }});
+            localOpts.push_back({"RF TX Repeats", [&chosen]() { chosen = 4; }});
+            localOpts.push_back({"Repeat: " + String(g_rf_repeat) + "x", [&chosen]() { chosen = 5; }});
+            localOpts.push_back({"Orientation",   [&chosen]() { chosen = 6; }});
+            localOpts.push_back({"Cyber Themes",  [&chosen]() { chosen = 7; }});
+            localOpts.push_back({"Back",          [&chosen]() { chosen = 8; }});
+
+            lastIdx = loopOptions(localOpts, MENU_TYPE_SUBMENU, "RF Settings", lastIdx);
+            if (lastIdx < 0 || chosen < 0 || chosen == 8) break;
+
+            if (chosen == 0) gsetRfTxPin(true);
+            else if (chosen == 1) gsetRfRxPin(true);
+            else if (chosen == 2) setRFModuleMenu();
+            else if (chosen == 3) setRFFreqMenu();
+            else if (chosen == 4) setRfTxRepeats();
+            else if (chosen == 5) {
+                if (g_rf_repeat == 1) g_rf_repeat = 3;
+                else if (g_rf_repeat == 3) g_rf_repeat = 5;
+                else if (g_rf_repeat == 5) g_rf_repeat = 10;
+                else g_rf_repeat = 1;
+            }
+            else if (chosen == 6) gsetRotation(true);
+            else if (chosen == 7) cyberThemeMenu();
+            returnToMenu = false;
+        }
+        returnToMenu = false;
+    };
+
+    int hubIdx = 0;
+    returnToMenu = false;
+    while (!returnToMenu) {
+        std::vector<Option> hubOpts;
+        int chosen = -1;
+        hubOpts.push_back({"General",     [&chosen]() { chosen = 0; }});
+        hubOpts.push_back({"Brands / DB", [&chosen]() { chosen = 1; }});
+        hubOpts.push_back({"Settings",    [&chosen]() { chosen = 2; }});
+        hubOpts.push_back({"Main Menu",   [&chosen]() { chosen = 3; }});
+        hubIdx = loopOptions(hubOpts, MENU_TYPE_SUBMENU, "Universal RF", hubIdx);
+        if (hubIdx < 0 || chosen < 0 || chosen == 3) {
+            returnToMenu = true;
+            break;
+        }
+        if (chosen == 0) open_general_rf();
+        else if (chosen == 1) open_brands_rf();
+        else if (chosen == 2) open_settings_rf();
     }
-    options.clear();
 }
 
 void universalRFcodes() {

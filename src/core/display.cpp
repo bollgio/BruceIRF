@@ -195,7 +195,12 @@ void displayRedStripe(const String &text, uint16_t fgcolor, uint16_t bgcolor) {
     if (wrappedLines.size() > 1) { boxHeight = 13 + (wrappedLines.size() * (size == FM ? 8 : 10)); }
 
     tft.drawPixel(0, 0, 0);
-    tft.fillRoundRect(10, tftHeight / 2 - boxHeight / 2, tftWidth - 20, boxHeight, 7, bgcolor);
+    int boxX = 10;
+    int boxW = tftWidth - 20;
+    int boxY = tftHeight / 2 - boxHeight / 2;
+    tft.fillRoundRect(boxX, boxY, boxW, boxHeight, 6, bgcolor);
+    tft.drawRoundRect(boxX, boxY, boxW, boxHeight, 6, fgcolor);
+    tft.fillRect(boxX + 2, boxY + 4, 3, boxHeight - 8, fgcolor);
     tft.setTextColor(fgcolor, bgcolor);
     tft.setTextSize(size);
 
@@ -508,6 +513,93 @@ void padprintln(double n, int digits, int16_t padx) {
 }
 
 /*********************************************************************
+**  Function: navigation breadcrumb ("IR > BRANDS > NICE")
+**  Single app-wide trail kept by loopOptions; read by the menu shell.
+**********************************************************************/
+static std::vector<String> crumbStack;
+String navCrumb(const char *fallback) {
+    if (crumbStack.empty()) return String(fallback ? fallback : "");
+    String s;
+    size_t start = crumbStack.size() > 3 ? crumbStack.size() - 3 : 0;
+    for (size_t i = start; i < crumbStack.size(); i++) {
+        if (i > start) s += " > ";
+        s += crumbStack[i];
+    }
+    return s;
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// xeNIT deck shell: inverted status band, breadcrumb band, full-bleed
+// rows with a numbering gutter. No rounded frames, no centred titles.
+// ─────────────────────────────────────────────────────────────────────
+void drawStatusBar() {
+    uint8_t bat = getBattery();
+    if (bat > 0) drawBatteryStatus(bat);
+
+    if (bruceConfig.theme.border) {
+        tft.drawRoundRect(5, 5, tftWidth - 10, tftHeight - 10, 4, TFT_DARKGREY);
+        tft.drawFastHLine(6, 25, tftWidth - 12, bruceConfig.priColor);
+        // 4 glowing corner brackets
+        tft.fillRect(4, 4, 14, 2, bruceConfig.secColor);
+        tft.fillRect(4, 4, 2, 14, bruceConfig.secColor);
+        tft.fillRect(tftWidth - 18, 4, 14, 2, bruceConfig.secColor);
+        tft.fillRect(tftWidth - 6, 4, 2, 14, bruceConfig.secColor);
+        tft.fillRect(4, tftHeight - 6, 14, 2, bruceConfig.secColor);
+        tft.fillRect(4, tftHeight - 18, 2, 14, bruceConfig.secColor);
+        tft.fillRect(tftWidth - 18, tftHeight - 6, 14, 2, bruceConfig.secColor);
+        tft.fillRect(tftWidth - 6, tftHeight - 18, 2, 14, bruceConfig.secColor);
+    }
+
+    tft.setTextDatum(TL_DATUM);
+    tft.setTextFont(1);
+    if (clock_set) {
+        tft.fillRect(10, 9, 64, 13, bruceConfig.bgColor);
+        tft.fillRoundRect(10, 9, 56, 13, 3, bruceConfig.priColor);
+        setTftDisplay(14, 12, bruceConfig.bgColor, 1, bruceConfig.priColor);
+#if defined(HAS_RTC)
+        updateTimeStr(_rtc.getTimeStruct());
+#else
+        updateTimeStr(rtc.getTimeStruct());
+#endif
+        tft.print(timeStr);
+    } else {
+        tft.fillRect(10, 9, 68, 13, bruceConfig.bgColor);
+        tft.fillRoundRect(10, 9, 64, 13, 3, bruceConfig.priColor);
+        tft.fillRect(10, 11, 3, 9, bruceConfig.secColor);
+        setTftDisplay(16, 12, bruceConfig.bgColor, 1, bruceConfig.priColor);
+        tft.print("IRF " + String(BRUCE_VERSION));
+    }
+
+    int iconCount = 0;
+    bool showSD = sdcardMounted;
+    bool showGPS = gpsConnected;
+    bool showWifi = (WiFi.getMode() != 0);
+    bool showWeb = isWebUIActive;
+    bool showBLE = BLEConnected;
+    bool showWG = isConnectedWireguard;
+    if (showSD) iconCount++;
+    if (showGPS) iconCount++;
+    if (showWifi) iconCount++;
+    if (showWeb) iconCount++;
+    if (showBLE) iconCount++;
+    if (showWG) iconCount++;
+
+    if (iconCount > 0) {
+        const int IW = 16, IH = 16, GAP = 6;
+        int totalW = iconCount * IW + (iconCount - 1) * GAP;
+        int sx = (tftWidth - totalW) / 2;
+        int iy = 7;
+        int idx = 0;
+        if (showSD)   { drawSdSmall(sx + (idx++) * (IW + GAP), iy); }
+        if (showGPS)  { drawGpsSmall(sx + (idx++) * (IW + GAP), iy); }
+        if (showWifi) { drawWifiSmall(sx + (idx++) * (IW + GAP), iy); }
+        if (showWeb)  { drawWebUISmall(sx + (idx++) * (IW + GAP), iy); }
+        if (showBLE)  { drawBLESmall(sx + (idx++) * (IW + GAP), iy); }
+        if (showWG)   { drawWireguardStatus(sx + (idx++) * (IW + GAP), iy); }
+    }
+}
+
+/*********************************************************************
 **  Function: loopOptions
 **  Where you choose among the options in menu
 **********************************************************************/
@@ -540,6 +632,8 @@ int loopOptions(
         if (firstEnabled < 0) return -1;
         index = firstEnabled;
     }
+
+    if (subText != nullptr && subText[0] != '\0') crumbStack.push_back(String(subText));
 
     Opt_Coord coord;
     bool redraw = true;
@@ -589,8 +683,9 @@ int loopOptions(
                 renderedByLambda = options[index].hover(options[index].hoverPointer, true);
 
             if (!renderedByLambda) {
-                if (menuType == MENU_TYPE_SUBMENU) drawSubmenu(index, options, subText);
-                else
+                if (menuType == MENU_TYPE_SUBMENU) {
+                    drawSubmenu(index, options, subText);
+                } else {
                     coord = drawOptions(
                         index,
                         options,
@@ -599,6 +694,7 @@ int loopOptions(
                         bruceConfig.bgColor,
                         firstRender
                     );
+                }
             }
             if (firstRender) menuOpenTs = millis();
             firstRender = false;
@@ -739,6 +835,7 @@ int loopOptions(
     }
 
     RotaryNetSteps = 0; // reset rotary steps to avoid unexpected jumps in the next menu
+    if (!crumbStack.empty()) crumbStack.pop_back();
     return index;
 }
 
@@ -774,81 +871,56 @@ Opt_Coord drawOptions(
     // Uncomment to update the statusBar (causes flickering)
     // drawStatusBar();
 
-    int32_t optionsTopY = tftHeight / 2 - menuSize * (FM * 8 + 4) / 2 - 5;
-    tft.drawPixel(0, 0, bruceConfig.bgColor);
-    if (firstRender) {
-        tft.fillRoundRect(
-            tftWidth * 0.10, optionsTopY, tftWidth * 0.8, (FM * 8 + 4) * menuSize + 10, 5, bgcolor
-        );
-        tft.drawRoundRect(
-            tftWidth * 0.10,
-            tftHeight / 2 - menuSize * (FM * 8 + 4) / 2 - 5,
-            tftWidth * 0.8,
-            (FM * 8 + 4) * menuSize + 10,
-            5,
-            fgcolor
-        );
+    // DECK v2 renderer: same blocky list geometry as drawSubmenu (replaces Bruce's middle box).
+    // Every row redraws its own background + explicit font/datum/colors, so no stale state
+    // from previous screens can leave labels invisible.
+    tft.setTextDatum(TL_DATUM);
+    tft.setTextFont(1);
+    int rowH = FM * 8 + 7;
+    int topArea = 26;
+    int visible = max(3, (tftHeight - topArea - 6) / rowH);
+    if (visible > MAX_MENU_SIZE) visible = MAX_MENU_SIZE;
+    int start = 0;
+    if (menuSize > visible) {
+        start = index - visible / 2;
+        if (start < 0) start = 0;
+        if (start + visible > menuSize) start = menuSize - visible;
     }
-    tft.setTextColor(fgcolor, bgcolor);
-    tft.setTextSize(FM);
-    tft.setCursor(tftWidth * 0.10 + 5, tftHeight / 2 - menuSize * (FM * 8 + 4) / 2);
+    int shown = min(menuSize - start, visible);
+    int top = topArea + max(0, ((tftHeight - topArea) - shown * rowH) / 2);
 
-    int i = 0;
-    int init = 0;
-    int cont = 1;
+    tft.fillRect(4, topArea, tftWidth - 8, tftHeight - topArea - 4, bgcolor);
+    int rowW = tftWidth - 16;
+    int maxChars = max(8, (rowW - 34) / (LW * FM));
+    for (int r = 0; r < shown; r++) {
+        int i = start + r;
+        int y = top + r * rowH;
+        bool isSel = (i == index);
+        String lbl = options[i].label;
+        if ((int)lbl.length() > maxChars) lbl = lbl.substring(0, maxChars - 1) + "~";
 
-    if (index >= MAX_MENU_SIZE) init = index - MAX_MENU_SIZE + 1;
-    // check if cycling from last item to first
-    if (abs(index - last_index) >= menuSize) {
-        if (index > last_index) last_index = init; // from first to last
-        else last_index = menuSize - 1;            // from last to first
-    }
-
-    cont = 1;
-    for (i = 0; i < options.size(); i++) {
-        if (i >= init) {
-            int16_t cursorY = tft.getCursorY();
-            // Erase previously highlited element,
-            if (i == last_index) {
-                tft.fillRoundRect(
-                    tftWidth * 0.10 + 2, cursorY + 2, tftWidth * 0.8 - 4, FM * LH + 2, 3, bruceConfig.bgColor
-                );
-            }
-            // Draw selection highlight bar
-            if (i == index) {
-                tft.fillRoundRect(
-                    tftWidth * 0.10 + 2, cursorY + 2, tftWidth * 0.8 - 4, FM * LH + 2, 3, bruceConfig.priColor
-                );
-            }
-
-            if (options[i].selected) tft.setTextColor(selcolor, bgcolor); // if selected, change Text color
-            else tft.setTextColor(fgcolor, bgcolor);
-            if (!options[i].enabled) tft.setTextColor(TFT_DARKGREY, bgcolor);
-
-            String text = "";
-            if (i == index) {
-                text += ">";
-                coord.x = tftWidth * 0.10 + 5 + FM * LW;
-                coord.y = tft.getCursorY() + 4;
-                coord.size = (tftWidth * 0.8 - 10) / (LW * FM) - 1;
-                coord.fgcolor = fgcolor;
-                coord.bgcolor = bgcolor;
-            } else text += " ";
-            text += String(options[i].label) + "              ";
-            tft.setCursor(tftWidth * 0.10 + 5, tft.getCursorY() + 4);
-
-            // Draw text with appropriate colors for selection
-            if (i == index) { tft.setTextColor(bgcolor, bruceConfig.priColor); }
-            tft.println(text.substring(0, (tftWidth * 0.8 - 10) / (LW * FM) - 1));
-
-            // Reset text color for next item
-            tft.setTextColor(fgcolor, bgcolor);
-
-            cont++;
+        if (isSel) {
+            tft.fillRect(8, y + 1, rowW, rowH - 3, bruceConfig.priColor);
+            tft.fillRect(8, y + 1, 4, rowH - 3, selcolor);
+            tft.setTextSize(FM);
+            tft.setTextColor(bgcolor, bruceConfig.priColor);
+            tft.drawString(lbl, 20, y + (rowH - 8 * FM) / 2);
+            coord.x = 20;
+            coord.y = y + (rowH - 8 * FM) / 2;
+        } else {
+            tft.drawRect(8, y + 1, rowW, rowH - 3, TFT_DARKGREY);
+            tft.setTextSize(FP);
+            tft.setTextColor(selcolor, bgcolor);
+            String num = (i + 1 < 10 ? "0" : "") + String(i + 1);
+            tft.drawString(num, 14, y + (rowH - 8 * FP) / 2);
+            tft.setTextSize(FM);
+            tft.setTextColor(options[i].enabled ? (options[i].selected ? selcolor : fgcolor) : TFT_DARKGREY, bgcolor);
+            tft.drawString(lbl, 32, y + (rowH - 8 * FM) / 2);
         }
-        if (cont > MAX_MENU_SIZE) break;
     }
-    // update history
+    coord.size = maxChars;
+    coord.fgcolor = fgcolor;
+    coord.bgcolor = bgcolor;
     last_index = index;
 #if defined(HAS_TOUCH)
     TouchFooter();
@@ -862,74 +934,101 @@ Opt_Coord drawOptions(
 ***************************************************************************************/
 void drawSubmenu(int index, std::vector<Option> &options, const char *title) {
     drawStatusBar();
+    tft.setTextDatum(TL_DATUM);
+    tft.setTextFont(1);
     int menuSize = options.size();
-    tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
-    tft.setTextSize(FP);
     tft.drawPixel(0, 0, 0);
-    tft.fillRect(6, 30, tftWidth - 12, 8 * FP, bruceConfig.bgColor);
-    tft.drawString(title, 12, 30);
 
-    // middle of the drawing area
-    int middle = 25 /*status*/ + (tftHeight - 30 /*status + bottom margin*/) / 2;
-    // drawCentreString uses TC_DATUM, so we need to adjust the Y position
-    // 42 ensures that title isnt touched( 30 + 8 (LH) + 4(Margin))
-    int middle_up = middle - (tftHeight - 42) / 3 - FM * LH / 2 + 4;
-    int middle_down = middle + (tftHeight - 42) / 3 - FM * LH / 2;
+    // Header strip: breadcrumb title on left, counter + page badge on right
+    tft.fillRect(8, 28, tftWidth - 16, 13, bruceConfig.bgColor);
+    tft.setTextColor(bruceConfig.secColor, bruceConfig.bgColor);
+    tft.setTextSize(FP);
+    tft.drawString(navCrumb(title), 12, 30);
 
-    tft.setTextSize(FM);
+    // 2-Column Interactive Tile Grid (completely distinct from Bruce & lists)
+    int cols = (tftWidth >= 220) ? 2 : 1;
+    int gridTop = 45;
+    int gridBottom = tftHeight - 20;
+    int pad = 5;
+    int cellH = (tftHeight >= 160) ? 31 : 25;
+    int rows = max(2, (gridBottom - gridTop) / (cellH + pad));
+    int perPage = cols * rows;
+    int page = index / perPage;
+    int pages = max(1, (menuSize + perPage - 1) / perPage);
+
+    String posStr = String(index + 1) + "/" + String(menuSize) + " P" + String(page + 1) + "/" + String(pages);
+    tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
+    tft.drawRightString(posStr, tftWidth - 12, 30, 1);
+    tft.drawFastHLine(10, 42, tftWidth - 20, TFT_DARKGREY);
+
+    int gridW = tftWidth - 20;
+    int cellW = (gridW - pad * (cols - 1)) / cols;
+    tft.fillRect(8, gridTop - 1, tftWidth - 16, gridBottom - gridTop + 2, bruceConfig.bgColor);
+
+    int startIdx = page * perPage;
+    int maxChars = max(8, (cellW - 22) / (LW * FP));
+
+    for (int i = 0; i < perPage; i++) {
+        int idx = startIdx + i;
+        if (idx >= menuSize) break;
+        int col = i % cols;
+        int row = i / cols;
+        int x = 10 + col * (cellW + pad);
+        int y = gridTop + row * (cellH + pad);
+        bool isSel = (idx == index);
+
+        String lbl = options[idx].label;
+        if ((int)lbl.length() > maxChars) lbl = lbl.substring(0, maxChars - 1) + "~";
+        String numStr = (idx + 1 < 10 ? "0" : "") + String(idx + 1);
+
+        if (isSel) {
+            tft.fillRoundRect(x, y, cellW, cellH, 5, bruceConfig.priColor);
+            tft.drawRoundRect(x, y, cellW, cellH, 5, TFT_WHITE);
+            tft.fillRect(x + 2, y + 4, 3, cellH - 8, bruceConfig.secColor);
+            tft.setTextSize(FP);
+            tft.setTextColor(bruceConfig.bgColor, bruceConfig.priColor);
+            tft.setTextDatum(MC_DATUM);
+            tft.drawString(lbl, x + cellW / 2 + 2, y + cellH / 2);
+        } else {
+            tft.fillRoundRect(x, y, cellW, cellH, 5, bruceConfig.bgColor);
+            tft.drawRoundRect(x, y, cellW, cellH, 5, TFT_DARKGREY);
+            tft.setTextSize(FP);
+            tft.setTextDatum(TL_DATUM);
+            tft.setTextColor(bruceConfig.secColor, bruceConfig.bgColor);
+            tft.drawString(numStr, x + 5, y + 4);
+            tft.setTextColor(options[idx].enabled ? bruceConfig.priColor : TFT_DARKGREY, bruceConfig.bgColor);
+            tft.setTextDatum(MC_DATUM);
+            tft.drawString(lbl, x + cellW / 2 + 4, y + cellH / 2 + 2);
+        }
+    }
+
+    // Bottom hint bar
+    tft.fillRect(8, tftHeight - 18, tftWidth - 16, 11, bruceConfig.bgColor);
+    tft.setTextDatum(TC_DATUM);
+    tft.setTextSize(FP);
+    tft.setTextColor(bruceConfig.secColor, bruceConfig.bgColor);
+    tft.drawString("OK=Select   ESC=Back", tftWidth / 2, tftHeight - 16);
+    tft.setTextDatum(TL_DATUM);
+
 #if defined(HAS_TOUCH)
-    tft.drawCentreString("/\\", tftWidth / 2, middle_up - (FM * LH + 6), 1);
-#endif
-    // Previous item
-    int firstIndex = index - 1 >= 0 ? index - 1 : menuSize - 1;
-    const char *firstOption = options[firstIndex].label.c_str();
-    tft.setTextColor(options[firstIndex].enabled ? bruceConfig.secColor : TFT_DARKGREY);
-    tft.fillRect(6, middle_up, tftWidth - 12, 8 * FM, bruceConfig.bgColor);
-    tft.drawCentreString(firstOption, tftWidth / 2, middle_up, SMOOTH_FONT);
-
-    // Selected item
-    int selectedTextSize = options[index].label.length() <= tftWidth / (LW * FG) - 1 ? FG : FM;
-    tft.setTextSize(selectedTextSize);
-    tft.setTextColor(options[index].enabled ? bruceConfig.priColor : TFT_DARKGREY);
-    tft.fillRect(6, middle - FG * LH / 2 - 1, tftWidth - 12, FG * LH + 5, bruceConfig.bgColor);
-    tft.drawCentreString(options[index].label, tftWidth / 2, middle - selectedTextSize * LH / 2, SMOOTH_FONT);
-    tft.drawFastHLine(
-        tftWidth / 2 - strlen(options[index].label.c_str()) * selectedTextSize * LW / 2,
-        middle + selectedTextSize * LH / 2 + 1,
-        strlen(options[index].label.c_str()) * selectedTextSize * LW,
-        bruceConfig.priColor
-    );
-    // Next Item
-    int thirdIndex = index + 1 < menuSize ? index + 1 : 0;
-    const char *thirdOption = options[thirdIndex].label.c_str();
-    tft.setTextSize(FM);
-    tft.setTextColor(options[thirdIndex].enabled ? bruceConfig.secColor : TFT_DARKGREY);
-    tft.fillRect(6, middle_down, tftWidth - 12, 8 * FM, bruceConfig.bgColor);
-    tft.drawCentreString(thirdOption, tftWidth / 2, middle_down, SMOOTH_FONT);
-
-    tft.fillRect(tftWidth - 5, 0, 5, tftHeight, bruceConfig.bgColor);
-    tft.fillRect(tftWidth - 5, index * tftHeight / menuSize, 5, tftHeight / menuSize, bruceConfig.priColor);
-
-#if defined(HAS_TOUCH)
-    tft.drawCentreString("\\/", tftWidth / 2, middle_down + (FM * LH + 6), 1);
     tft.setTextColor(getColorVariation(bruceConfig.priColor), bruceConfig.bgColor);
     tft.drawString("[ x ]", 7, 7, 1);
     TouchFooter();
 #endif
 }
 
-void drawStatusBar() {
+static void drawStatusBarLegacy() {
     uint8_t bat = getBattery();
     if (bat > 0) drawBatteryStatus(bat);
 
-    if (bruceConfig.theme.border) {
-        tft.drawRoundRect(5, 5, tftWidth - 10, tftHeight - 10, 5, bruceConfig.priColor);
-        tft.drawLine(5, 25, tftWidth - 6, 25, bruceConfig.priColor);
-    }
+    // xeNIT shell: no outer frame, just a thin top strip + hairline separator
+    tft.fillRect(0, 0, tftWidth, 2, bruceConfig.secColor);
+    tft.drawFastHLine(0, 24, tftWidth, TFT_DARKGREY);
 
     if (clock_set) {
-        setTftDisplay(12, 12, bruceConfig.priColor, 1, bruceConfig.bgColor);
-        tft.fillRect(12, 12, 60, LH, bruceConfig.bgColor);
+        tft.fillRect(10, 9, 64, 13, bruceConfig.bgColor);
+        tft.fillRoundRect(10, 9, 56, 13, 3, bruceConfig.priColor);
+        setTftDisplay(14, 12, bruceConfig.bgColor, 1, bruceConfig.priColor);
 #if defined(HAS_RTC)
         updateTimeStr(_rtc.getTimeStruct());
 #else
@@ -937,8 +1036,11 @@ void drawStatusBar() {
 #endif
         tft.print(timeStr);
     } else {
-        setTftDisplay(12, 12, bruceConfig.priColor, 1, bruceConfig.bgColor);
-        tft.print("BRUCE " + String(BRUCE_VERSION));
+        tft.fillRect(10, 9, 68, 13, bruceConfig.bgColor);
+        tft.fillRoundRect(10, 9, 64, 13, 3, bruceConfig.priColor);
+        tft.fillRect(10, 11, 3, 9, bruceConfig.secColor);
+        setTftDisplay(16, 12, bruceConfig.bgColor, 1, bruceConfig.priColor);
+        tft.print("xeNIT " + String(BRUCE_VERSION));
     }
 
     int iconCount = 0;
@@ -1036,9 +1138,13 @@ void printTitle(const String &title) {
         titleSize--;
     }
 
-    tft.setTextSize(titleSize);
-    tft.setCursor((tftWidth - (t.length() * titleSize * LW)) / 2, BORDER_PAD_Y);
-    tft.println(t);
+    // xeNIT: page name as a full-width inverted band under the status strip
+    tft.fillRect(0, 22, tftWidth, 16, bruceConfig.priColor);
+    tft.setTextDatum(TL_DATUM);
+    tft.setTextFont(1);
+    tft.setTextSize(1);
+    tft.setTextColor(bruceConfig.bgColor, bruceConfig.priColor);
+    tft.drawString(t, 6, 26);
 
     tft.setTextSize(FP);
 }
@@ -1093,6 +1199,32 @@ void drawBatteryStatus(uint8_t bat) {
     tft.fillRoundRect(tftWidth - 40, 9, 30 * bat / 100, 13, 2, barcolor);
     tft.drawLine(tftWidth - 30, 9, tftWidth - 30, 9 + 13, bruceConfig.bgColor);
     tft.drawLine(tftWidth - 20, 9, tftWidth - 20, 9 + 13, bruceConfig.bgColor);
+}
+
+void cyberThemeMenu() {
+    struct Preset { const char *name; uint16_t pri; uint16_t sec; uint16_t bg; };
+    const Preset presets[] = {
+        {"Matrix Neon",    0x07E0, 0x03E0, 0x0000},
+        {"Cyberpunk",      0x07FF, 0xF81F, 0x0010},
+        {"Blood Crimson",  0xF800, 0xFD20, 0x0000},
+        {"Arctic Ice",     0x5EBF, 0xFFFF, 0x0842},
+        {"Stealth Amber",  0xFD20, 0xFFE0, 0x0000},
+    };
+    std::vector<Option> opts; // local: never touch the global menu vector
+    for (int i = 0; i < 5; i++) {
+        Preset p = presets[i];
+        opts.push_back({p.name, [p]() {
+            bruceConfig.priColor = p.pri;
+            bruceConfig.secColor = p.sec;
+            bruceConfig.bgColor = p.bg;
+            bruceConfig.saveFile();
+            tft.fillScreen(bruceConfig.bgColor);
+            displaySuccess(String(p.name) + " applied!");
+            delay(500);
+        }});
+    }
+    opts.push_back({"Back", []() {}});
+    loopOptions(opts, MENU_TYPE_SUBMENU, "Cyber Themes");
 }
 
 void drawWireguardStatus(int x, int y) {

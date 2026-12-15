@@ -71,7 +71,6 @@ static void apply_display_orientation(int r) {
     if (r < 0 || r > 3) return;
     bruceConfigPins.rotation = r;
     tft.setRotation(r);
-    tft.setRotation(r);
     if (r & 0b01) {
         tftWidth = TFT_HEIGHT;
 #if defined(HAS_TOUCH)
@@ -496,26 +495,33 @@ static void render_page(const GridMetrics &m, const std::vector<ButtonDef> &btns
         int x = m.gridX + m.pad + col * (m.cellW + m.pad);
         int y = m.gridY + m.pad + row * (m.cellH + m.pad);
         bool selc = (bi == sel);
-        uint16_t fg = selc ? bruceConfig.bgColor : bruceConfig.priColor;
+        bool isFav = btns[bi].label.startsWith("★");
+        uint16_t fg = selc ? bruceConfig.bgColor : (isFav ? bruceConfig.secColor : bruceConfig.priColor);
         uint16_t bg = selc ? bruceConfig.priColor : bruceConfig.bgColor;
-        uint16_t border = selc ? TFT_WHITE : bruceConfig.secColor;
-        tft.fillRoundRect(x, y, m.cellW, m.cellH, 3, bg);
-        tft.drawRoundRect(x, y, m.cellW, m.cellH, 3, border);
+        uint16_t border = selc ? TFT_WHITE : (isFav ? bruceConfig.priColor : bruceConfig.secColor);
+        tft.fillRoundRect(x, y, m.cellW, m.cellH, 4, bg);
+        tft.drawRoundRect(x, y, m.cellW, m.cellH, 4, border);
+        if (selc) {
+            tft.fillRect(x + 2, y + 3, 3, m.cellH - 6, bruceConfig.secColor);
+        } else if (isFav) {
+            tft.fillRect(x + 2, y + 4, 2, m.cellH - 8, bruceConfig.priColor);
+        }
         String label = btns[bi].label;
         tft.setTextColor(fg, bg);
         tft.setTextDatum(MC_DATUM);
         tft.setTextFont(FP);
         tft.setTextSize(1);
-        while (label.length() > 0 && tft.textWidth(label) > m.cellW - 8) label.remove(label.length() - 1);
+        while (label.length() > 0 && tft.textWidth(label) > m.cellW - 10) label.remove(label.length() - 1);
         if (label.length() != btns[bi].label.length()) label += "~";
         tft.drawString(label, x + m.cellW / 2, y + m.cellH / 2);
     }
 
+    tft.drawFastHLine(8, tftHeight - 21, tftWidth - 16, TFT_DARKGREY);
     tft.setTextColor(bruceConfig.secColor, bruceConfig.bgColor);
     tft.setTextFont(FP);
     tft.setTextSize(1);
     tft.setTextDatum(MC_DATUM);
-    tft.drawString("OK=sel Hold=star ESC=back", tftWidth / 2, tftHeight - 13);
+    tft.drawString("OK=send  Hold=fav  ESC=back", tftWidth / 2, tftHeight - 13);
 
     tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
     tft.setTextFont(FP);
@@ -910,7 +916,10 @@ static void ir_grid_navigate(
                 openTs = millis();
             } else {
                 if (on_select(sel)) break;
-                drawMainBorderWithTitle(title);
+                returnToMenu = false; // gsetRotation() sets returnToMenu=true
+                m = compute_grid_metrics();
+                page = sel / m.perPage;
+                drawMainBorderWithTitle(title, true);
                 render_page(m, btns, total, page, sel);
                 openTs = millis();
             }
@@ -1108,49 +1117,57 @@ static void generic_signal_list(
         return;
     }
 
-    bool exit_list = false;
-    while (!exit_list) {
-        options.clear();
+    int lastIdx = 0;
+    while (true) {
+        std::vector<Option> localOpts;
+        std::vector<String> sigNames;
         int added = 0;
+        int chosen = -1;
         for (auto &entry : name_counts) {
             if (added >= 150) break;
-            added++;
             String label = entry.first;
             if (entry.second > 1) label += " (" + String(entry.second) + ")";
-            String sig_name = entry.first;
-            options.push_back({label.c_str(), [&fs, &idx, brand, sig_name, src]() {
-                std::vector<String> search;
-                search.push_back(sig_name);
-                int sent = spam_index(fs, idx, search, brand, sig_name);
-                if (sent > 0 && src.path.length() > 0) {
-                    std::vector<HistEntry> rec = hist_load(fs, g_ir_root + "/recent.txt");
-                    hist_add(rec, src.path, sig_name, src.isDir, HIST_RECENT_CAP);
-                    hist_save(fs, g_ir_root + "/recent.txt", rec);
-                }
-                if (sent < 0) {
-                    displayWarning("Stopped");
-                    delay(1000);
-                } else if (sent > 0) {
-                    displaySuccess(String(sent) + " sent");
-                    delay(1000);
-                } else {
-                    displayError("No signals sent");
-                    delay(1000);
-                }
-            }});
+            int myIdx = added;
+            sigNames.push_back(entry.first);
+            localOpts.push_back({label.c_str(), [&chosen, myIdx]() { chosen = myIdx; }});
+            added++;
         }
+        int brandsBtn = -1;
         if (brands_path.length() > 0) {
-            String bp = brands_path;
-            options.push_back({"Brands", [&fs, bp, orientation, title]() {
-                std::vector<ButtonDef> empty;
-                show_brands_flow(fs, bp, empty, orientation, title);
-            }});
+            brandsBtn = localOpts.size();
+            localOpts.push_back({"Brands", [&chosen, brandsBtn]() { chosen = brandsBtn; }});
         }
-        options.push_back({"Back", [&]() { exit_list = true; }});
-        int r = loopOptions(options, MENU_TYPE_SUBMENU, title.c_str());
-        if (r < 0) break;
+        int backBtn = localOpts.size();
+        localOpts.push_back({"Back", [&chosen, backBtn]() { chosen = backBtn; }});
+
+        lastIdx = loopOptions(localOpts, MENU_TYPE_SUBMENU, title.c_str(), lastIdx);
+        if (lastIdx < 0 || chosen < 0 || chosen == backBtn) break;
+
+        if (chosen == brandsBtn) {
+            std::vector<ButtonDef> empty;
+            show_brands_flow(fs, brands_path, empty, orientation, title);
+        } else if (chosen >= 0 && chosen < (int)sigNames.size()) {
+            String sig_name = sigNames[chosen];
+            std::vector<String> search;
+            search.push_back(sig_name);
+            int sent = spam_index(fs, idx, search, brand, sig_name);
+            if (sent > 0 && src.path.length() > 0) {
+                std::vector<HistEntry> rec = hist_load(fs, g_ir_root + "/recent.txt");
+                hist_add(rec, src.path, sig_name, src.isDir, HIST_RECENT_CAP);
+                hist_save(fs, g_ir_root + "/recent.txt", rec);
+            }
+            if (sent < 0) {
+                displayWarning("Stopped");
+                delay(1000);
+            } else if (sent > 0) {
+                displaySuccess(String(sent) + " sent");
+                delay(1000);
+            } else {
+                displayError("No signals sent");
+                delay(1000);
+            }
+        }
     }
-    options.clear();
 }
 
 // NOTE: cat_path/title are BY VALUE (not const&). They alias captured String
@@ -1176,33 +1193,69 @@ static void show_brands_flow(
         return;
     }
 
-    bool exit_flow = false;
-    while (!exit_flow) {
-        options.clear();
+    String brand_filter = "";
+    int lastIdx = 0;
+    while (true) {
+        std::vector<Option> localOpts;
+        std::vector<String> filteredPaths;
+        std::vector<String> filteredNames;
+        int chosen = -1;
+
+        String searchLabel = (brand_filter.length() > 0) ? ("* Filter: " + brand_filter + " [Clear]") : "[Search Brand]";
+        int searchBtn = 0;
+        localOpts.push_back({searchLabel.c_str(), [&chosen, searchBtn]() { chosen = searchBtn; }});
+
         for (auto &brand_path : brands) {
             String brand = brand_path.substring(brand_path.lastIndexOf("/") + 1);
-            options.push_back({brand.c_str(), [&fs, &buttons, brand_path, brand, orientation, title]() {
+            if (brand_filter.length() > 0) {
+                String bLow = brand;
+                bLow.toLowerCase();
+                String fLow = brand_filter;
+                fLow.toLowerCase();
+                if (bLow.indexOf(fLow) < 0) continue;
+            }
+            int myIdx = localOpts.size();
+            filteredPaths.push_back(brand_path);
+            filteredNames.push_back(brand);
+            localOpts.push_back({brand.c_str(), [&chosen, myIdx]() { chosen = myIdx; }});
+        }
+        int backBtn = localOpts.size();
+        localOpts.push_back({"Back", [&chosen, backBtn]() { chosen = backBtn; }});
+
+        lastIdx = loopOptions(localOpts, MENU_TYPE_SUBMENU, title.c_str(), lastIdx);
+        if (lastIdx < 0 || chosen < 0 || chosen == backBtn) break;
+
+        if (chosen == searchBtn) {
+            if (brand_filter.length() > 0) {
+                brand_filter = "";
+            } else {
+                String input = keyboard("", 16, "Search brand:");
+                input.trim();
+                brand_filter = input;
+            }
+            lastIdx = 0;
+        } else {
+            int fIdx = chosen - 1;
+            if (fIdx >= 0 && fIdx < (int)filteredPaths.size()) {
+                String brand_path = filteredPaths[fIdx];
+                String brand = filteredNames[fIdx];
                 SigIndex idx = build_dir_index(fs, brand_path);
                 if (idx.empty()) {
                     displayError("No .ir files in " + brand);
                     delay(1500);
-                    return;
-                }
-                IrSource src;
-                src.path = brand_path;
-                src.isDir = true;
-                if (buttons.empty()) {
-                    generic_signal_list(fs, idx, brand, brand, "", orientation, src);
                 } else {
-                    show_remote(fs, idx, buttons, brand, brand, "", orientation, src);
+                    IrSource src;
+                    src.path = brand_path;
+                    src.isDir = true;
+                    if (buttons.empty()) {
+                        generic_signal_list(fs, idx, brand, brand, "", orientation, src);
+                    } else {
+                        show_remote(fs, idx, buttons, brand, brand, "", orientation, src);
+                    }
                 }
-            }});
+            }
         }
-        options.push_back({"Back", [&]() { exit_flow = true; }});
-        int r = loopOptions(options, MENU_TYPE_SUBMENU, title.c_str());
-        if (r < 0) break;
     }
-    options.clear();
 }
 
 static std::vector<ButtonDef> layout_for(const String &lower) {
@@ -1390,26 +1443,68 @@ static void open_category(FS &fs, const Category &cat, const CategoryConfig &cfg
         }
     }
 
-    if (brands_path.length() > 0) {
-        show_brands_flow(fs, cat.dir_path, buttons, cfg.orientation, cat.name);
-        return;
+    // Inspect category folder: support subfolders, direct .ir files, or both
+    std::vector<String> subdirs;
+    std::vector<String> direct_ir;
+    {
+        File root = fs.open(cat.dir_path);
+        if (root && root.isDirectory()) {
+            while (true) {
+                bool isDir;
+                String fullPath = root.getNextFileName(&isDir);
+                if (fullPath == "") break;
+                if (isDir) subdirs.push_back(fullPath);
+                else if (fullPath.endsWith(".ir") || fullPath.endsWith(".IR")) direct_ir.push_back(fullPath);
+            }
+            root.close();
+        }
     }
 
-    if (!buttons.empty()) {
-        SigIndex idx = build_dir_index(fs, cat.dir_path);
-        if (!idx.empty()) {
-            IrSource src;
-            src.path = cat.dir_path;
-            src.isDir = true;
-            show_remote(fs, idx, buttons, cat.name, cat.name, "", cfg.orientation, src);
-        } else {
-            displayError("No .ir files found");
-            delay(1500);
+    if (!subdirs.empty() && !direct_ir.empty()) {
+        while (true) {
+            std::vector<Option> localOpts;
+            int chosen = -1;
+            localOpts.push_back({"Folders (" + String(subdirs.size()) + ")", [&chosen]() { chosen = 0; }});
+            localOpts.push_back({"Direct signals (" + String(direct_ir.size()) + ")", [&chosen]() { chosen = 1; }});
+            localOpts.push_back({"Back", [&chosen]() { chosen = 2; }});
+            int r = loopOptions(localOpts, MENU_TYPE_SUBMENU, cat.name.c_str());
+            if (r < 0 || chosen < 0 || chosen == 2) break;
+            if (chosen == 0) {
+                show_brands_flow(fs, cat.dir_path, buttons, cfg.orientation, cat.name);
+            } else if (chosen == 1) {
+                SigIndex idx;
+                for (auto &fp : direct_ir) {
+                    FileSig f = build_file_index(fs, fp);
+                    if (!f.sigs.empty()) idx.push_back(f);
+                }
+                if (!idx.empty()) {
+                    IrSource src;
+                    src.path = cat.dir_path;
+                    src.isDir = true;
+                    if (!buttons.empty()) show_remote(fs, idx, buttons, cat.name, cat.name, "", cfg.orientation, src);
+                    else generic_signal_list(fs, idx, cat.name, cat.name, "", cfg.orientation, src);
+                }
+            }
         }
         return;
     }
 
-    displayError("No IR content found");
+    if (!subdirs.empty()) {
+        show_brands_flow(fs, cat.dir_path, buttons, cfg.orientation, cat.name);
+        return;
+    }
+
+    SigIndex idx = build_dir_index(fs, cat.dir_path);
+    if (!idx.empty()) {
+        IrSource src;
+        src.path = cat.dir_path;
+        src.isDir = true;
+        if (!buttons.empty()) show_remote(fs, idx, buttons, cat.name, cat.name, "", cfg.orientation, src);
+        else generic_signal_list(fs, idx, cat.name, cat.name, "", cfg.orientation, src);
+        return;
+    }
+
+    displayError("No .ir files found in " + cat.name);
     delay(1500);
 }
 
@@ -1616,6 +1711,25 @@ static void show_categories() {
 
     FS &fs = *fsPtr;
 
+    // Title splash — sleek & skippable
+    tft.fillRect(0, 0, tftWidth, tftHeight, bruceConfig.bgColor);
+    tft.drawRoundRect(14, tftHeight / 2 - 36, tftWidth - 28, 72, 6, bruceConfig.priColor);
+    tft.fillRect(16, tftHeight / 2 - 32, 4, 64, bruceConfig.secColor);
+    tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
+    tft.setTextFont(FM);
+    tft.setTextSize(2);
+    tft.setTextDatum(MC_DATUM);
+    tft.drawString("Universal IR", tftWidth / 2, tftHeight / 2 - 12);
+    tft.setTextColor(bruceConfig.secColor, bruceConfig.bgColor);
+    tft.setTextFont(FP);
+    tft.setTextSize(1);
+    tft.drawString("xeNIT firmware  by bollgio", tftWidth / 2, tftHeight / 2 + 16);
+    uint32_t splash_t0 = millis();
+    while (millis() - splash_t0 < 650) {
+        if (check(AnyKeyPress)) break;
+        vTaskDelay(pdMS_TO_TICKS(15));
+    }
+
     g_ir_root = find_db_root(fs, "UniversalIR");
     bool hasDB = fs.exists(g_ir_root);
 
@@ -1636,92 +1750,184 @@ static void show_categories() {
         if (irRot != globalRot) apply_display_orientation(irRot);
     }
 
-    returnToMenu = false;
-    while (!returnToMenu) {
-        options.clear();
+    auto normKey = [](String s) {
+        s.toLowerCase();
+        s.replace("_", " ");
+        return s;
+    };
 
-        if (hasDB) {
-            // Quick access lists + clone into DB (persisted on same FS as DB)
+    auto open_general_ir = [&]() {
+        int lastIdx = 0;
+        while (true) {
+            std::vector<Option> localOpts;
+            int chosen = -1;
+            int favIdx = -1, recIdx = -1;
             String favFile = g_ir_root + "/favorites.txt";
             String recFile = g_ir_root + "/recent.txt";
-            std::vector<HistEntry> favs = hist_load(fs, favFile);
-            std::vector<HistEntry> recs = hist_load(fs, recFile);
-            options.push_back({"★ Favorites (" + String(favs.size()) + ")", [&fs, favFile]() {
-                ir_history_grid(fs, favFile, "Favorites", true);
-            }});
-            options.push_back({"Recent (" + String(recs.size()) + ")", [&fs, recFile]() {
-                ir_history_grid(fs, recFile, "Recent", false);
-            }});
-            options.push_back({"Clone IR -> DB", [&fs]() {
-                ir_clone_flow(fs);
-            }});
+            if (hasDB) {
+                std::vector<HistEntry> favs = hist_load(fs, favFile);
+                std::vector<HistEntry> recs = hist_load(fs, recFile);
+                favIdx = localOpts.size();
+                localOpts.push_back({"★ Favorites (" + String(favs.size()) + ")", [&chosen, favIdx]() { chosen = favIdx; }});
+                recIdx = localOpts.size();
+                localOpts.push_back({"Recent (" + String(recs.size()) + ")", [&chosen, recIdx]() { chosen = recIdx; }});
+            }
+            struct Builtin { const char *name; const char *match; std::function<void(const String&)> fn; };
+            Builtin builtins[] = {
+                {"TVs",          "tv",  [](const String &bp) { _tvBuiltin(bp); }},
+                {"AC",           "ac",  [](const String &bp) { _acBuiltin(bp); }},
+                {"Audio",        "aud", [](const String &bp) { _audioBuiltin(bp); }},
+                {"Fans",         "fan", [](const String &bp) { _fansBuiltin(bp); }},
+                {"LED Lighting", "led", [](const String &bp) { _ledBuiltin(bp); }},
+                {"Projectors",   "pro", [](const String &bp) { _projectorBuiltin(bp); }},
+            };
+            std::vector<Category> cats = hasDB ? discover_categories(fs) : std::vector<Category>();
+            int builtinStart = localOpts.size();
+            for (int i = 0; i < 6; i++) {
+                int idxBtn = localOpts.size();
+                localOpts.push_back({builtins[i].name, [&chosen, idxBtn]() { chosen = idxBtn; }});
+            }
+            int backIdx = localOpts.size();
+            localOpts.push_back({"Back", [&chosen, backIdx]() { chosen = backIdx; }});
 
-            // DB categories — ONLY add ones that don't match built-in names
-            const char *builtinNames[] = {"tvs","ac","audio","fans","led lighting","projectors"};
-            std::vector<Category> cats = discover_categories(fs);
-            for (auto &cat : cats) {
-                String name = cat.name;
-                String nameLower = name;
-                nameLower.toLowerCase();
-                bool isBuiltin = false;
-                for (auto &bn : builtinNames) {
-                    if (nameLower == bn || nameLower.startsWith(bn)) {
-                        isBuiltin = true;
+            lastIdx = loopOptions(localOpts, MENU_TYPE_SUBMENU, "General IR", lastIdx);
+            if (lastIdx < 0 || chosen < 0 || chosen == backIdx) break;
+
+            if (chosen == favIdx) {
+                ir_history_grid(fs, favFile, "Favorites", true);
+            } else if (chosen == recIdx) {
+                ir_history_grid(fs, recFile, "Recent", false);
+            } else if (chosen >= builtinStart && chosen < builtinStart + 6) {
+                int bIdx = chosen - builtinStart;
+                String bp = "";
+                for (auto &cat : cats) {
+                    if (cat.dir_path.length() == 0) continue;
+                    if (normKey(cat.name).startsWith(builtins[bIdx].match)) {
+                        bp = cat.dir_path;
                         break;
                     }
                 }
-                if (isBuiltin) continue; // skip — built-in handles this
-                options.push_back({name.c_str(), [&fs, &configs, cat]() {
-                    String key = cat.name;
+                builtins[bIdx].fn(bp);
+            }
+        }
+        returnToMenu = false;
+    };
+
+    auto open_brands_ir = [&]() {
+        int lastIdx = 0;
+        while (true) {
+            std::vector<Option> localOpts;
+            int chosen = -1;
+            int cloneIdx = -1, directIdx = -1;
+            std::vector<Category> cats;
+            std::vector<String> root_ir;
+
+            if (hasDB) {
+                cloneIdx = localOpts.size();
+                localOpts.push_back({"Clone IR -> DB", [&chosen, cloneIdx]() { chosen = cloneIdx; }});
+
+                cats = discover_categories(fs);
+                for (auto &cat : cats) {
+                    int myIdx = localOpts.size();
+                    localOpts.push_back({cat.name.c_str(), [&chosen, myIdx]() { chosen = myIdx; }});
+                }
+
+                File rdir = fs.open(g_ir_root);
+                if (rdir && rdir.isDirectory()) {
+                    while (true) {
+                        bool isDir;
+                        String fp = rdir.getNextFileName(&isDir);
+                        if (fp == "") break;
+                        if (!isDir && (fp.endsWith(".ir") || fp.endsWith(".IR"))) root_ir.push_back(fp);
+                    }
+                    rdir.close();
+                }
+                if (!root_ir.empty()) {
+                    directIdx = localOpts.size();
+                    localOpts.push_back({"Direct Files (" + String(root_ir.size()) + ")", [&chosen, directIdx]() { chosen = directIdx; }});
+                }
+            }
+            int backIdx = localOpts.size();
+            localOpts.push_back({"Back", [&chosen, backIdx]() { chosen = backIdx; }});
+
+            lastIdx = loopOptions(localOpts, MENU_TYPE_SUBMENU, "Brands & DB", lastIdx);
+            if (lastIdx < 0 || chosen < 0 || chosen == backIdx) break;
+
+            if (chosen == cloneIdx) {
+                ir_clone_flow(fs);
+            } else if (chosen == directIdx) {
+                SigIndex idx;
+                for (auto &fp : root_ir) {
+                    FileSig f = build_file_index(fs, fp);
+                    if (!f.sigs.empty()) idx.push_back(f);
+                }
+                if (!idx.empty()) {
+                    IrSource src;
+                    src.path = g_ir_root;
+                    src.isDir = true;
+                    generic_signal_list(fs, idx, "Direct Files", "Direct Files", "", 0, src);
+                }
+            } else {
+                int catIdx = chosen - (cloneIdx >= 0 ? 1 : 0);
+                if (catIdx >= 0 && catIdx < (int)cats.size()) {
+                    String key = cats[catIdx].name;
                     key.toLowerCase();
                     CategoryConfig cfg;
                     if (configs.count(key) > 0) cfg = configs[key];
-                    open_category(fs, cat, cfg);
-                }});
-            }
-        }
-
-        // Built-in categories — ALWAYS add, instant hardcoded signals
-        // Look up DB dir_path for each built-in to pass brands_path
-        {
-            struct Builtin { const char *name; std::function<void(const String&)> fn; };
-            Builtin builtins[] = {
-                {"TVs",          [](const String &bp) { _tvBuiltin(bp); }},
-                {"AC",           [](const String &bp) { _acBuiltin(bp); }},
-                {"Audio",        [](const String &bp) { _audioBuiltin(bp); }},
-                {"Fans",         [](const String &bp) { _fansBuiltin(bp); }},
-                {"LED Lighting", [](const String &bp) { _ledBuiltin(bp); }},
-                {"Projectors",   [](const String &bp) { _projectorBuiltin(bp); }},
-            };
-            // Build a map of DB category name → dir_path
-            std::map<String, String> dbDirPaths;
-            if (hasDB) {
-                std::vector<Category> cats = discover_categories(fs);
-                for (auto &cat : cats) {
-                    String key = cat.name;
-                    key.toLowerCase();
-                    dbDirPaths[key] = cat.dir_path;
+                    open_category(fs, cats[catIdx], cfg);
                 }
             }
-            for (auto &b : builtins) {
-                String bLower = String(b.name);
-                bLower.toLowerCase();
-                String bp = "";
-                if (dbDirPaths.count(bLower) > 0) bp = dbDirPaths[bLower];
-                options.push_back({b.name, [fn = b.fn, bp]() { fn(bp); }});
-            }
         }
+        returnToMenu = false;
+    };
 
-        options.push_back({"Main Menu", [&]() { returnToMenu = true; }});
-        loopOptions(options);
+    auto open_settings_ir = [&]() {
+        int lastIdx = 0;
+        while (true) {
+            std::vector<Option> localOpts;
+            int chosen = -1;
+            localOpts.push_back({"IR TX Pin",     [&chosen]() { chosen = 0; }});
+            localOpts.push_back({"IR RX Pin",     [&chosen]() { chosen = 1; }});
+            localOpts.push_back({"IR TX Repeats", [&chosen]() { chosen = 2; }});
+            localOpts.push_back({"Orientation",   [&chosen]() { chosen = 3; }});
+            localOpts.push_back({"Cyber Themes",  [&chosen]() { chosen = 4; }});
+            localOpts.push_back({"Back",          [&chosen]() { chosen = 5; }});
+
+            lastIdx = loopOptions(localOpts, MENU_TYPE_SUBMENU, "IR Settings", lastIdx);
+            if (lastIdx < 0 || chosen < 0 || chosen == 5) break;
+
+            if (chosen == 0) gsetIrTxPin(true);
+            else if (chosen == 1) gsetIrRxPin(true);
+            else if (chosen == 2) setIrTxRepeats();
+            else if (chosen == 3) gsetRotation(true);
+            else if (chosen == 4) cyberThemeMenu();
+            returnToMenu = false;
+        }
+        returnToMenu = false;
+    };
+
+    int hubIdx = 0;
+    returnToMenu = false;
+    while (!returnToMenu) {
+        std::vector<Option> hubOpts;
+        int chosen = -1;
+        hubOpts.push_back({"General",     [&chosen]() { chosen = 0; }});
+        hubOpts.push_back({"Brands / DB", [&chosen]() { chosen = 1; }});
+        hubOpts.push_back({"Settings",    [&chosen]() { chosen = 2; }});
+        hubOpts.push_back({"Main Menu",   [&chosen]() { chosen = 3; }});
+        hubIdx = loopOptions(hubOpts, MENU_TYPE_SUBMENU, "Universal IR", hubIdx);
+        if (hubIdx < 0 || chosen < 0 || chosen == 3) {
+            returnToMenu = true;
+            break;
+        }
+        if (chosen == 0) open_general_ir();
+        else if (chosen == 1) open_brands_ir();
+        else if (chosen == 2) open_settings_ir();
     }
-    options.clear();
 
     save_ir_orient(fs, bruceConfigPins.rotation);
-    if (bruceConfigPins.rotation != globalRot) {
-        apply_display_orientation(globalRot);
-        bruceConfigPins.saveFile();
-    }
+    if (bruceConfigPins.rotation != globalRot) apply_display_orientation(globalRot); // restore global rotation
+    bruceConfigPins.saveFile();
 }
 
 void universalIRcodes() {

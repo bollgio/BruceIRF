@@ -182,6 +182,7 @@ void drawSubmenu(int index, std::vector<Option> &options, const char *title);
 void drawStatusBar();
 void drawMainBorder(bool clear = true);
 void drawMainBorderWithTitle(const String &title, bool clear = true);
+void cyberThemeMenu();
 void printTitle(const String &title);
 void printSubtitle(const String &subtitle, bool withLine = true);
 void printFootnote(const String &text);

@@ -505,27 +505,27 @@ String generalKeyboard(
     const int PAD = 2;
     const int KBLH = 6 + LH * FM;
     const int counter_height = LH * FP;
-    const int top_button_text_y = 2 + (KBLH - LH * FM) / 2;
+    const int btn_bw = (tftWidth - (buttons_number + 1) * PAD) / buttons_number;
+    const int btn_font = (btn_bw < 36) ? FP : FM;
+    const int top_button_text_y = 2 + (KBLH - LH * btn_font) / 2;
     const int counter_y = KBLH + 4;
     const int textbox_y = KBLH + counter_height + 5;
     const int textbox_text_y = textbox_y + 2;
     const int keyboard_start_y = textbox_y + KBLH + 2;
 
-    const int btns_layout[buttons_number][3] = {
-        {1 * PAD + 0 * LW * FM,  3 * LW * FM, 1 * PAD + 0 * LW * FM + LW * FM / 2  }, // Ok
-        {2 * PAD + 3 * LW * FM,  3 * LW * FM, 2 * PAD + 3 * LW * FM + LW * FM / 2  }, // ab/A@
-        {3 * PAD + 6 * LW * FM,  3 * LW * FM, 3 * PAD + 6 * LW * FM + LW * FM / 2  }, // <-
-        {4 * PAD + 9 * LW * FM,  3 * LW * FM, 4 * PAD + 9.5 * LW * FM + LW * FM / 2}, // _ {Space}
-        {5 * PAD + 12 * LW * FM, 3 * LW * FM, 5 * PAD + 12 * LW * FM + LW * FM / 2 }, // Ex
-#if HAS_1_BUTTON
-        {6 * PAD + 15 * LW * FM, 4 * LW * FM, 6 * PAD + 15 * LW * FM + LW * FM / 2 }, // R/D or L/U
-#endif
-    };
+    int btns_layout[buttons_number][3];
+    for (int bi = 0; bi < buttons_number; bi++) {
+        btns_layout[bi][0] = PAD + bi * (btn_bw + PAD);
+        btns_layout[bi][1] = btn_bw;
+        int labelChars = (bi == 3) ? 1 : (bi == 5 ? 3 : 2);
+        btns_layout[bi][2] = btns_layout[bi][0] + max(1, (btn_bw - labelChars * LW * btn_font) / 2);
+    }
 
     const int key_width = tftWidth / KeyboardWidth;
     const int key_height = (tftHeight - keyboard_start_y) / KeyboardHeight;
-    const int text_offset_x = key_width / 2 - LW * FM / 2;
-    const int text_offset_y = key_height / 2 - LH * FM / 2;
+    const int key_font = (key_width < 16) ? FP : FM;
+    const int text_offset_x = max(1, key_width / 2 - (LW * key_font) / 2);
+    const int text_offset_y = max(1, key_height / 2 - (LH * key_font) / 2);
 
 #if defined(HAS_TOUCH) // filling touch box list
     // Calculate actual box count
@@ -583,6 +583,7 @@ String generalKeyboard(
                 last_caps = caps;
                 last_dir = direction;
                 tft.fillRect(0, 1, tftWidth, KBLH + 2, bruceConfig.bgColor);
+                tft.setTextSize(btn_font);
                 // Draw the buttons_strings borders
                 for (int i = 0; i < buttons_number; ++i) {
                     tft.drawRect(
@@ -741,8 +742,8 @@ String generalKeyboard(
             // Draw the textbox border again(?)
             tft.drawRect(3, textbox_y, tftWidth - 3, KBLH, bruceConfig.priColor); // typed string border
 
-            tft.setTextColor(getComplementaryColor2(bruceConfig.bgColor), bruceConfig.bgColor);
-            tft.setTextSize(FM);
+            tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
+            tft.setTextSize(key_font);
 
             // Draw the actual keyboard
             for (int i = 0; i < KeyboardHeight; i++) {
@@ -753,13 +754,13 @@ String generalKeyboard(
 
                     // Use the previous coordinates to redraw only the previous letter
                     if (old_x == j && old_y == i) {
-                        tft.setTextColor(~bruceConfig.bgColor, bruceConfig.bgColor);
+                        tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
                         tft.fillRect(key_x, key_y, key_width, key_height, bruceConfig.bgColor);
                     }
-                    // If selected, highlight it by changing font color and filling the back rectangle
+                    // If selected, highlight it with a clean rounded accent key
                     if (x == j && y == i) {
-                        tft.setTextColor(bruceConfig.bgColor, ~bruceConfig.bgColor);
-                        tft.fillRect(key_x, key_y, key_width, key_height, ~bruceConfig.bgColor);
+                        tft.setTextColor(bruceConfig.bgColor, bruceConfig.priColor);
+                        tft.fillRoundRect(key_x + 1, key_y + 1, key_width - 2, key_height - 2, 2, bruceConfig.priColor);
                     }
 
                     // Print the letters
@@ -768,7 +769,7 @@ String generalKeyboard(
                     else tft.drawString(String(keys[i][j][1]), key_x + text_offset_x, key_y + text_offset_y);
 
                     // Return colors to normal to print the other letters
-                    if (x == j && y == i) { tft.setTextColor(~bruceConfig.bgColor, bruceConfig.bgColor); }
+                    if (x == j && y == i) { tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor); }
                 }
             }
             // backup key coordinates

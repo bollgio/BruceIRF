@@ -102,6 +102,7 @@ int gsetRotation(bool set) {
         tftHeight = TFT_HEIGHT;
 #endif
     }
+    if (set) tft.fillScreen(bruceConfig.bgColor);
     return result;
 }
 

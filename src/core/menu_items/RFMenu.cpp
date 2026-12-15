@@ -11,7 +11,7 @@
 #include "modules/rf/rf_utils.h"
 #include "modules/rf/rf_audio.h"
 #include "modules/rf/rf_spectrum.h"
-#include "modules/rf/rf_waterfall.h"
+#include "modules/rf/rf_tools_extra.h"
 #include "modules/rf/universal_rf.h"
 
 void RFMenu::optionsMenu() {
@@ -24,10 +24,12 @@ void RFMenu::optionsMenu() {
         {"Spectrum",        rf_spectrum               },
         {"Univ. RF Remote", universalRFcodes          },
 #if !defined(LITE_VERSION)
-        {"RSSI Spectrum",   rf_CC1101_rssi            }, // @Pirata
-        {"SquareWave Spec", rf_SquareWave             }, // @Pirata
-        {"Spectogram",      rf_waterfall              }, // dev_eclipse
+        {"AUTO-GATES RF",   rf_auto_gates             },
+        {"GHOST HUNTER",    rf_ghost_hunter           },
         {"Music RX",        rf_audio_rx               },
+        {"Weather RX",      rf_weather_station_rx     },
+        {"Noise Meter",     rf_noise_meter            },
+        {"RAW Cleaner",     rf_raw_cleaner            },
 #if defined(BUZZ_PIN) or defined(HAS_NS4168_SPKR) and defined(RF_LISTEN_H)
         {"Listen",          rf_listen                 }, // dev_eclipse
 #endif

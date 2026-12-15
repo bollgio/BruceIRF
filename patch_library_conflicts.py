@@ -238,6 +238,24 @@ conflicts = [
         r'cc_spi->beginTransaction\(SPISettings\(2000000, MSBFIRST, SPI_MODE0\)\);\n\n\n\}',
         'cc_spi->beginTransaction(SPISettings(2000000, MSBFIRST, SPI_MODE0));\n  _spi_started = true; // Bruce patch: transaction now owned by this lib\n\n\n}'
     ),
+    # FastLED uses `FP` as a type alias / template parameter name in many
+    # internal headers (fl/math/fixed_point*, fl/stl/json.h, fl/audio/fft/*,
+    # fl/fx/2d/animartrix_detail/*, ...). The firmware build flags define FP as
+    # a numeric macro (font size multiplier, e.g. -DFP=1), so it expands inside
+    # the library and every unity build unit fails to compile on targets where
+    # these units are built (ESP32 classic, e.g. M5StickC Plus2).
+    # Fix at the root of each FastLED translation unit: every compiled .cpp in
+    # the library is one of the fl/build/*.cpp unity builds, which are never
+    # included by firmware code, so undefining FP here cannot leak.
+    (
+        ".pio/libdeps/*/FastLED/src/fl/build/*.cpp",
+        r'\A',
+        '// Bruce patch: -DFP=<n> (firmware font-size macro) collides with FastLED\'s\n'
+        '// internal `FP` type alias / template parameter. Harmless in this TU.\n'
+        '#ifdef FP\n'
+        '#undef FP\n'
+        '#endif\n'
+    ),
 ]
 
 for file_pattern, search, replace in conflicts:

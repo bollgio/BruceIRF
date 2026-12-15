@@ -6,6 +6,7 @@
 #include "modules/ir/custom_ir.h"
 #include "modules/ir/ir_jammer.h"
 #include "modules/ir/ir_read.h"
+#include "modules/ir/ir_tools_extra.h"
 #include "modules/ir/universal_ir.h"
 
 void IRMenu::optionsMenu() {
@@ -17,10 +18,13 @@ void IRMenu::optionsMenu() {
         {"TV-B-Gone", StartTvBGone              },
         {"Custom IR", otherIRcodes              },
         {"IR Read",   [=]() { IrRead(); }       },
-#if !defined(LITE_VERSION)
-        {"IR Jammer", startIrJammer             }, // Simple frequency-adjustable jammer
-#endif
         {"Univ. Remote",  universalIRcodes      },
+#if !defined(LITE_VERSION)
+        {"AUTO-PWN IR",   ir_auto_pwn           },
+        {"IR Jammer",     startIrJammer         }, // Simple frequency-adjustable jammer
+        {"IR Inspector",  ir_signal_inspector   },
+        {"IR Tester",     ir_carrier_tester     },
+#endif
         {"Config",    [this]() { configMenu(); }},
     };
     addOptionToMainMenu();

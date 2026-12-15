@@ -11,7 +11,54 @@
 #include "modules/others/tururururu.h"
 #include "modules/others/u2f.h"
 #include "core/pablo_mode.h"
-// Removed: #include "modules/others/timer.h"
+#include "modules/rf/fox_hunt.h"
+#include <globals.h>
+
+static void showSystemHud() {
+    while (true) {
+        tft.fillScreen(bruceConfig.bgColor);
+        drawMainBorderWithTitle("System HUD");
+
+        tft.setTextFont(FP);
+        tft.setTextDatum(TL_DATUM);
+        int y = 30;
+
+        tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
+        tft.drawString("BruceIRF v" + String(BRUCE_VERSION) + "  (" + String(ESP.getChipModel()) + ")", 12, y);
+        y += 14;
+
+        tft.setTextColor(TFT_WHITE, bruceConfig.bgColor);
+        uint32_t freeHeap = ESP.getFreeHeap() / 1024;
+        uint32_t totalHeap = ESP.getHeapSize() / 1024;
+        tft.drawString("Heap: " + String(freeHeap) + " / " + String(totalHeap) + " KB", 12, y);
+        y += 13;
+
+        if (psramFound()) {
+            tft.drawString("PSRAM: " + String(ESP.getFreePsram() / 1024) + " / " + String(ESP.getPsramSize() / 1024) + " KB", 12, y);
+            y += 13;
+        }
+
+        unsigned long up = millis() / 1000;
+        tft.drawString("Uptime: " + String(up / 60) + "m " + String(up % 60) + "s   CPU: " + String(ESP.getCpuFreqMHz()) + "MHz", 12, y);
+        y += 13;
+
+        tft.setTextColor(bruceConfig.secColor, bruceConfig.bgColor);
+        tft.drawString("IR TX:" + String(bruceConfigPins.irTx) + " RX:" + String(bruceConfigPins.irRx) +
+                       " | RF:" + (bruceConfigPins.rfModule == CC1101_SPI_MODULE ? "CC1101" : "Pin"), 12, y);
+        y += 13;
+
+        tft.drawString("SD: " + String(sdcardMounted ? "Mounted" : "None"), 12, y);
+
+        tft.setTextDatum(TC_DATUM);
+        tft.setTextColor(TFT_DARKGREY, bruceConfig.bgColor);
+        tft.drawString("ESC to exit", tftWidth / 2, tftHeight - 14);
+
+        for (int i = 0; i < 20; i++) {
+            if (check(EscPress)) { returnToMenu = true; return; }
+            vTaskDelay(pdMS_TO_TICKS(50));
+        }
+    }
+}
 
 void OthersMenu::optionsMenu() {
     options = {
@@ -31,7 +78,9 @@ void OthersMenu::optionsMenu() {
         {"iButton",      setup_ibutton                },
 #endif
 
+        {"Fox Hunt",     fox_hunt_menu                },
         {"Pablo Mode",   pabloMode                    },
+        {"System HUD",   showSystemHud                },
 
         // Timer removed - moved to another "Clock"
     };
