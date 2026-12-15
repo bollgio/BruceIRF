@@ -764,7 +764,7 @@ static void show_categories() {
     tft.setTextColor(bruceConfig.secColor, bruceConfig.bgColor);
     tft.setTextFont(FP);
     tft.setTextSize(1);
-    tft.drawString("xeNIT firmware  by bollgio", tftWidth / 2, tftHeight / 2 + 16);
+    tft.drawString("BRUCEIRF  by bollgio", tftWidth / 2, tftHeight / 2 + 16);
     uint32_t splash_t0 = millis();
     while (millis() - splash_t0 < 650) {
         if (check(AnyKeyPress)) break;

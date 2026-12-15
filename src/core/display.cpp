@@ -1040,7 +1040,7 @@ static void drawStatusBarLegacy() {
         tft.fillRoundRect(10, 9, 64, 13, 3, bruceConfig.priColor);
         tft.fillRect(10, 11, 3, 9, bruceConfig.secColor);
         setTftDisplay(16, 12, bruceConfig.bgColor, 1, bruceConfig.priColor);
-        tft.print("xeNIT " + String(BRUCE_VERSION));
+        tft.print("IRF " + String(BRUCE_VERSION));
     }
 
     int iconCount = 0;

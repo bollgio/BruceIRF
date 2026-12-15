@@ -274,7 +274,7 @@ void boot_screen() {
     // Main title + version pill
     tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
     tft.setTextSize(FG);
-    tft.drawCentreString("xeNIT", tftWidth / 2, cy - 22, 1);
+    tft.drawCentreString("BRUCEIRF", tftWidth / 2, cy - 22, 1);
 
     String ver = "v" + String(BRUCE_VERSION) + "  IR + SUB-GHZ";
     tft.setTextColor(bruceConfig.secColor, bruceConfig.bgColor);
